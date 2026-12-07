@@ -109,4 +109,64 @@ mod tests {
         assert_eq!(replacement_next.tile_reference, 9);
         Ok(())
     }
+
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const GREEN: [u8; 4] = [0, 255, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    // Tests palette pixels are queued as [row, col] around the image centre
+    // and pixels of any other colour are left out
+    #[test]
+    fn test_from_png_queues_palette_pixels_centred_on_origin() -> crate::TestResult {
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("prefill.png");
+        // 3 wide and 2 high, so the centre is pixel (1, 1)
+        let mut img = image::RgbaImage::from_pixel(3, 2, image::Rgba(BLUE));
+        img.put_pixel(0, 0, image::Rgba(RED));
+        img.put_pixel(2, 1, image::Rgba(GREEN));
+        img.save(&path)?;
+
+        let mut prefill = PrefillData::from_png(&path, &[RED, GREEN])?;
+
+        assert_eq!(prefill.placement_queue.len(), 2);
+        assert_eq!(prefill.bounds.min, [-1, -1]);
+        assert_eq!(prefill.bounds.max, [0, 1]);
+        assert_eq!(prefill.is_protected([-1, -1]), Some(1));
+        assert_eq!(prefill.is_protected([0, 1]), Some(2));
+        assert_eq!(prefill.is_protected([0, 0]), None);
+
+        let first = prefill.next_placement().ok_or("queue is empty")?;
+        assert_eq!(first.world_position, [-1, -1]);
+        assert_eq!(first.tile_reference, 1);
+        Ok(())
+    }
+
+    // Tests an image sharing no colour with the palette is rejected
+    #[test]
+    fn test_from_png_rejects_image_without_palette_colours() -> crate::TestResult {
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("prefill.png");
+        image::RgbaImage::from_pixel(2, 2, image::Rgba(BLUE)).save(&path)?;
+
+        let result = PrefillData::from_png(&path, &[RED, GREEN]);
+
+        assert!(matches!(
+            result,
+            Err(greedytile::AlgorithmError::InvalidSourceData { .. })
+        ));
+        Ok(())
+    }
+
+    // Tests a missing prefill file is reported as an image load failure
+    #[test]
+    fn test_from_png_reports_missing_file() {
+        let path = std::path::Path::new("data/test/no_such_prefill.png");
+
+        let result = PrefillData::from_png(path, &[RED]);
+
+        assert!(matches!(
+            result,
+            Err(greedytile::AlgorithmError::ImageLoad { .. })
+        ));
+    }
 }

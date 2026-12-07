@@ -122,4 +122,127 @@ mod tests {
         assert_eq!(removal.iteration, 3);
         Ok(())
     }
+
+    /// Decodes every frame of a GIF as RGBA
+    fn read_frames(
+        path: &std::path::Path,
+    ) -> std::result::Result<Vec<image::RgbaImage>, Box<dyn std::error::Error>> {
+        use image::AnimationDecoder;
+
+        let reader = std::io::BufReader::new(std::fs::File::open(path)?);
+        let frames = image::codecs::gif::GifDecoder::new(reader)?
+            .into_frames()
+            .collect_frames()?;
+        Ok(frames.into_iter().map(image::Frame::into_buffer).collect())
+    }
+
+    // Tests the replay has an empty frame, one per event and a held final
+    // frame, with removals returning a cell to the empty colour
+    #[test]
+    fn test_export_gif_replays_placements_and_removals() -> crate::TestResult {
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        // Empty cells take the average of the tile colours
+        let empty = [127, 0, 127, 255];
+
+        let mut viz = VisualizationCapture::new(1, 1, vec![red, blue], 10);
+        viz.record_placement(0, 0, 2, 1);
+        viz.record_placement(-1, 1, 3, 2);
+        viz.record_removal(0, 0, 3);
+
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("nested").join("replay.gif");
+        viz.export_gif(path.to_str().ok_or("path is not UTF-8")?, 50)?;
+
+        let frames = read_frames(&path)?;
+        assert_eq!(frames.len(), 5);
+        // Rows -1 to 0 and columns 0 to 1
+        assert!(frames.iter().all(|frame| frame.dimensions() == (2, 2)));
+
+        let pixel =
+            |frame: usize, x: u32, y: u32| frames.get(frame).map(|found| found.get_pixel(x, y).0);
+        assert_eq!(pixel(0, 0, 1), Some(empty));
+        assert_eq!(pixel(1, 0, 1), Some(red));
+        assert_eq!(pixel(1, 1, 0), Some(empty));
+        assert_eq!(pixel(2, 1, 0), Some(blue));
+        assert_eq!(pixel(3, 0, 1), Some(empty));
+        assert_eq!(pixel(4, 0, 1), Some(empty));
+        assert_eq!(pixel(4, 1, 0), Some(blue));
+        Ok(())
+    }
+
+    // Tests a delay below what viewers show drops frames instead: at 20ms
+    // only every third event is drawn, plus the last
+    #[test]
+    fn test_export_gif_skips_frames_for_short_delays() -> crate::TestResult {
+        let mut viz = VisualizationCapture::new(1, 1, vec![[255, 0, 0, 255]], 10);
+        for (iteration, col) in (0..7).enumerate() {
+            viz.record_placement(0, col, 2, iteration);
+        }
+
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("replay.gif");
+        viz.export_gif(path.to_str().ok_or("path is not UTF-8")?, 20)?;
+
+        // Empty, after events 3 and 6, after the 7th, and the held final frame
+        assert_eq!(read_frames(&path)?.len(), 5);
+        Ok(())
+    }
+
+    // Tests an empty colour mapping gives a grey empty colour, and then any
+    // placed tile has no colour to draw
+    #[test]
+    fn test_export_gif_rejects_tile_without_colour() -> crate::TestResult {
+        use greedytile::AlgorithmError;
+
+        let mut viz = VisualizationCapture::new(1, 1, Vec::new(), 10);
+        viz.record_placement(0, 0, 2, 1);
+
+        let dir = tempfile::TempDir::new()?;
+        let path = dir.path().join("replay.gif");
+        let result = viz.export_gif(path.to_str().ok_or("path is not UTF-8")?, 50);
+
+        assert!(matches!(
+            result,
+            Err(AlgorithmError::InvalidTileIndex {
+                index: 2,
+                max_tiles: 1
+            })
+        ));
+        Ok(())
+    }
+
+    // Tests export failures name the step that failed
+    #[test]
+    fn test_export_gif_reports_unwritable_paths() -> crate::TestResult {
+        use greedytile::AlgorithmError;
+
+        let mut viz = VisualizationCapture::new(1, 1, vec![[255, 0, 0, 255]], 10);
+        viz.record_placement(0, 0, 2, 1);
+        let dir = tempfile::TempDir::new()?;
+
+        // A file where the parent directory should be
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, "a file, not a directory")?;
+        let under_file = blocker.join("replay.gif");
+        let result = viz.export_gif(under_file.to_str().ok_or("path is not UTF-8")?, 50);
+        assert!(matches!(
+            result,
+            Err(AlgorithmError::FileSystem {
+                operation: "create directory",
+                ..
+            })
+        ));
+
+        // A directory where the file should be
+        let at_directory = viz.export_gif(dir.path().to_str().ok_or("path is not UTF-8")?, 50);
+        assert!(matches!(
+            at_directory,
+            Err(AlgorithmError::FileSystem {
+                operation: "create file",
+                ..
+            })
+        ));
+        Ok(())
+    }
 }

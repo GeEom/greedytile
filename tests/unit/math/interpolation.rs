@@ -44,4 +44,50 @@ mod tests {
         );
         Ok(())
     }
+
+    // Tests construction rejects mismatched lengths and fewer than two points
+    #[test]
+    fn test_cubic_rejects_unusable_points() {
+        use greedytile::math::interpolation::Cubic;
+
+        let cases = [
+            (
+                vec![0.0, 1.0, 2.0],
+                vec![0.0, 1.0],
+                "Interpolation error: x_values and y_values must have the same length",
+            ),
+            (
+                vec![0.0],
+                vec![0.0],
+                "Interpolation error: Need at least 2 points for interpolation",
+            ),
+            (
+                Vec::new(),
+                Vec::new(),
+                "Interpolation error: Need at least 2 points for interpolation",
+            ),
+        ];
+
+        for (x_values, y_values, expected) in cases {
+            let message = Cubic::new(x_values, y_values)
+                .err()
+                .map(|error| error.to_string());
+            assert_eq!(message.as_deref(), Some(expected));
+        }
+    }
+
+    // Tests evaluation outside the points holds the nearest end's value
+    #[test]
+    fn test_cubic_clamps_outside_the_points() -> crate::TestResult {
+        use greedytile::math::interpolation::Cubic;
+
+        let spline = Cubic::new(vec![1.0, 2.0, 4.0], vec![10.0, 20.0, 5.0])?;
+        let close = |actual: f64, expected: f64| (actual - expected).abs() < 1e-12;
+
+        assert!(close(spline.evaluate(-3.0)?, 10.0));
+        assert!(close(spline.evaluate(1.0)?, 10.0));
+        assert!(close(spline.evaluate(4.0)?, 5.0));
+        assert!(close(spline.evaluate(99.0)?, 5.0));
+        Ok(())
+    }
 }

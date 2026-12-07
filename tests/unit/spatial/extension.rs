@@ -271,4 +271,18 @@ mod tests {
         assert_eq!(cloned.pad_left, 1);
         assert_eq!(copied.pad_left, 1);
     }
+
+    // Tests a stack that already holds the region is returned as it was
+    #[test]
+    fn test_extend_array_3d_without_extension_is_a_copy() {
+        use greedytile::spatial::extension::{calculate_extension, extend_array_3d};
+
+        let stack = ndarray::Array3::<u32>::from_shape_fn((2, 9, 9), |(layer, row, col)| {
+            u32::try_from(layer * 81 + row * 9 + col).unwrap_or(0)
+        });
+        let info = calculate_extension([9, 9], [4, 4], [0, 0], 2);
+        assert!(!info.needs_extension);
+
+        assert_eq!(extend_array_3d(&stack, &info), stack);
+    }
 }

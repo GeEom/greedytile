@@ -23,4 +23,22 @@ mod tests {
         assert!((binomial_normal_approximate_cdf(n, p, n) - 1.0).abs() < f64::EPSILON);
         assert!((binomial_normal_approximate_cdf(n, p, n + 5) - 1.0).abs() < f64::EPSILON);
     }
+
+    // Tests the certain cases skip the approximation: impossible and certain
+    // successes, and a count at or past the number of trials
+    #[test]
+    fn test_binomial_cdf_degenerate_probabilities() {
+        let close = |actual: f64, expected: f64| (actual - expected).abs() < f64::EPSILON;
+
+        // With p = 0 there are never any successes
+        assert!(close(binomial_normal_approximate_cdf(10, 0.0, 0), 1.0));
+        assert!(close(binomial_normal_approximate_cdf(10, -0.5, 0), 1.0));
+        assert!(close(binomial_normal_approximate_cdf(10, 0.0, 3), 0.0));
+        // With p = 1 every trial succeeds, so fewer than n is impossible
+        assert!(close(binomial_normal_approximate_cdf(10, 1.0, 9), 0.0));
+        assert!(close(binomial_normal_approximate_cdf(10, 1.5, 0), 0.0));
+        // k >= n covers every outcome whatever p is
+        assert!(close(binomial_normal_approximate_cdf(10, 1.0, 10), 1.0));
+        assert!(close(binomial_normal_approximate_cdf(0, 0.5, 0), 1.0));
+    }
 }

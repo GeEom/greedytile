@@ -158,4 +158,16 @@ mod tests {
             "Ratio suggests wrong denominator calculation"
         );
     }
+
+    // Tests a missing source image is reported with the path that failed
+    #[test]
+    fn test_from_png_file_reports_missing_file() {
+        let result = ImageProcessor::from_png_file("data/test/no_such_source.png");
+
+        assert!(matches!(
+            result,
+            Err(greedytile::AlgorithmError::ImageLoad { ref path, .. })
+                if path.to_str() == Some("data/test/no_such_source.png")
+        ));
+    }
 }

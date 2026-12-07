@@ -151,4 +151,112 @@ mod tests {
         assert_eq!(comp_reason, "division by zero");
         Ok(())
     }
+
+    // Tests the message of each variant not covered above
+    #[test]
+    fn test_display_names_each_failure() {
+        let cases = [
+            (
+                AlgorithmError::ImageLoad {
+                    path: "in.png".into(),
+                    source: image::ImageError::IoError(std::io::Error::other("decode failed")),
+                },
+                "Failed to load image 'in.png': decode failed",
+            ),
+            (
+                AlgorithmError::InvalidSourceData {
+                    reason: "image is empty".to_string(),
+                },
+                "Invalid source data: image is empty",
+            ),
+            (
+                AlgorithmError::InvalidTileIndex {
+                    index: 9,
+                    max_tiles: 4,
+                },
+                "Tile index 9 is out of bounds (max: 4)",
+            ),
+            (
+                AlgorithmError::FileSystem {
+                    path: "out".into(),
+                    operation: "create file",
+                    source: std::io::Error::other("disk full"),
+                },
+                "File system error during create file on 'out': disk full",
+            ),
+        ];
+
+        for (error, expected) in cases {
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    // Tests only the variants wrapping another error report a source
+    #[test]
+    fn test_source_only_for_wrapped_errors() {
+        let wrapped = AlgorithmError::ImageLoad {
+            path: "in.png".into(),
+            source: image::ImageError::IoError(std::io::Error::other("decode failed")),
+        };
+        assert!(wrapped.source().is_some());
+
+        let plain = AlgorithmError::InvalidSourceData {
+            reason: "image is empty".to_string(),
+        };
+        assert!(plain.source().is_none());
+    }
+
+    // Tests I/O and image errors convert with a placeholder path
+    #[test]
+    fn test_conversions_from_io_and_image_errors() -> crate::TestResult {
+        let from_io = AlgorithmError::from(std::io::Error::other("disk full"));
+        let AlgorithmError::FileSystem {
+            path, operation, ..
+        } = &from_io
+        else {
+            return Err(format!("expected FileSystem, got {from_io:?}").into());
+        };
+        assert_eq!(path.to_str(), Some("<unknown>"));
+        assert_eq!(*operation, "unknown");
+        assert!(from_io.to_string().contains("disk full"));
+
+        let from_image = AlgorithmError::from(image::ImageError::IoError(std::io::Error::other(
+            "decode failed",
+        )));
+        let AlgorithmError::ImageLoad {
+            path: image_path, ..
+        } = &from_image
+        else {
+            return Err(format!("expected ImageLoad, got {from_image:?}").into());
+        };
+        assert_eq!(image_path.to_str(), Some("<unknown>"));
+        Ok(())
+    }
+
+    // Tests with_operation converts a foreign error and leaves a success alone
+    #[test]
+    fn test_with_operation_converts_the_error() {
+        use greedytile::io::error::WithContext;
+
+        let failed: std::result::Result<(), std::io::Error> =
+            Err(std::io::Error::other("disk full"));
+        assert!(matches!(
+            failed.with_operation("write"),
+            Err(AlgorithmError::FileSystem { .. })
+        ));
+
+        let succeeded: std::result::Result<u8, std::io::Error> = Ok(5);
+        assert!(matches!(succeeded.with_operation("write"), Ok(5)));
+    }
+
+    // Tests the path helper builds a parameter error carrying the message
+    #[test]
+    fn test_io_error_helper() {
+        let error = greedytile::io::error::io_error("Target must be a PNG file or directory");
+
+        assert_eq!(
+            error.to_string(),
+            "Invalid parameter 'path' = '': Target must be a PNG file or directory"
+        );
+    }
 }

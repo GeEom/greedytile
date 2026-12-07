@@ -173,4 +173,78 @@ mod tests {
             "New cells should have feasibility 1.0"
         );
     }
+
+    // Tests bounds include their corners and exclude the cells just outside
+    #[test]
+    fn test_bounding_box_contains_is_inclusive() {
+        use greedytile::spatial::grid::BoundingBox;
+
+        let bounds = BoundingBox {
+            min: [-2, -1],
+            max: [3, 4],
+        };
+
+        for inside in [[-2, -1], [3, 4], [-2, 4], [3, -1], [0, 0]] {
+            assert!(bounds.contains(inside), "{inside:?} is inside");
+        }
+        for outside in [[-3, 0], [4, 0], [0, -2], [0, 5]] {
+            assert!(!bounds.contains(outside), "{outside:?} is outside");
+        }
+    }
+
+    // Tests the grid grows to its generation bounds and no further
+    #[test]
+    fn test_extend_if_needed_stops_at_generation_bounds() {
+        use greedytile::spatial::grid::{BoundingBox, GridState};
+
+        let mut grid = GridState::new(1, 1, 2);
+        grid.generation_bounds = Some(BoundingBox {
+            min: [-2, -3],
+            max: [1, 2],
+        });
+
+        // A radius of 6 asks for 13x13; the bounds allow 4 rows and 6 columns
+        let (offset, extended) = grid.extend_if_needed([0, 0], [0, 0], 6);
+        assert!(extended);
+        assert_eq!(offset, [2, 3]);
+        assert_eq!((grid.rows(), grid.cols()), (4, 6));
+        assert_eq!(grid.locked_tiles.dim(), (4, 6));
+
+        // At a corner there is nothing left to grow into
+        let (same_offset, extended_again) = grid.extend_if_needed(offset, [1, 2], 6);
+        assert!(!extended_again);
+        assert_eq!(same_offset, offset);
+        assert_eq!((grid.rows(), grid.cols()), (4, 6));
+    }
+
+    // Tests matrices that already hold the region come back unchanged
+    #[test]
+    fn test_extend_matrices_returns_input_when_it_already_fits() {
+        let matrices = Array3::<u32>::from_shape_fn((2, 9, 9), |(layer, row, col)| {
+            u32::try_from(layer * 81 + row * 9 + col).unwrap_or(0)
+        });
+
+        let (result, offset) = extend_matrices(matrices.clone(), [4, 4], [0, 0], 2);
+
+        assert_eq!(offset, [4, 4]);
+        assert_eq!(result, matrices);
+    }
+
+    // Tests region spans clamp at index zero, and are empty wholly outside
+    #[test]
+    fn test_region_spans_clamp_at_zero() {
+        use greedytile::spatial::grid::get_region_spans;
+
+        let (rows, cols) = get_region_spans([0, 0], [1, 5], 2);
+        assert_eq!(rows, 0..4);
+        assert_eq!(cols, 3..8);
+
+        let (shifted_rows, shifted_cols) = get_region_spans([10, 20], [-1, -5], 1);
+        assert_eq!(shifted_rows, 8..11);
+        assert_eq!(shifted_cols, 14..17);
+
+        let (far_rows, far_cols) = get_region_spans([0, 0], [-10, -10], 2);
+        assert!(far_rows.is_empty());
+        assert!(far_cols.is_empty());
+    }
 }

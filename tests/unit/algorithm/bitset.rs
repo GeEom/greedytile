@@ -71,4 +71,29 @@ mod tests {
         }
         assert_eq!(bitset.count(), 5);
     }
+
+    // Tests reference 0, which no tile has, is never a member and inserting
+    // it changes nothing
+    #[test]
+    fn test_zero_is_never_a_member() {
+        let mut bitset = TileBitset::all(4);
+        assert!(!bitset.contains(0));
+
+        let mut empty = TileBitset::new(4);
+        empty.insert(0);
+        assert!(empty.is_empty());
+
+        bitset.insert(0);
+        assert_eq!(bitset.count(), 4);
+        // Past the end is not a member either
+        assert!(!bitset.contains(5));
+    }
+
+    // Tests the display form lists the count and the members
+    #[test]
+    fn test_display_lists_members() {
+        let bitset = TileBitset::from_set(&BTreeSet::from([3, 1]), 4);
+
+        assert_eq!(bitset.to_string(), "TileBitset(2 tiles: [1, 3])");
+    }
 }

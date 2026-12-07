@@ -254,4 +254,137 @@ mod tests {
         );
         Ok(())
     }
+
+    // Tests weighted choice falls back to the first index when no weight is
+    // positive and otherwise never picks a zero weight
+    #[test]
+    fn test_weighted_choice_handles_degenerate_weights() {
+        use greedytile::algorithm::executor::RandomSelector;
+
+        let mut selector = RandomSelector::new(7);
+
+        assert_eq!(selector.weighted_choice(&[]), 0);
+        assert_eq!(selector.weighted_choice(&[0.0, 0.0]), 0);
+        for _ in 0..50 {
+            assert_eq!(selector.weighted_choice(&[0.0, 3.0, 0.0]), 1);
+        }
+    }
+
+    // Tests log-weighted choice copes with no weights and with weights so far
+    // apart that the smaller ones underflow to zero
+    #[test]
+    fn test_log_weighted_choice_handles_degenerate_weights() {
+        use greedytile::algorithm::executor::RandomSelector;
+
+        let mut selector = RandomSelector::new(7);
+
+        assert_eq!(selector.log_weighted_choice(&[]), 0);
+        for _ in 0..50 {
+            assert_eq!(selector.log_weighted_choice(&[-1000.0, 0.0, -1000.0]), 1);
+        }
+    }
+
+    // Tests the same seed gives the same sequence of draws
+    #[test]
+    fn test_random_selector_is_deterministic_per_seed() {
+        use greedytile::algorithm::executor::RandomSelector;
+
+        let weights = [1.0, 2.0, 3.0, 4.0];
+        let draw = |seed| {
+            let mut selector = RandomSelector::new(seed);
+            (0..32)
+                .map(|_| selector.weighted_choice(&weights))
+                .collect::<Vec<_>>()
+        };
+
+        let first = draw(11);
+        assert_eq!(first, draw(11));
+        assert!(first.iter().all(|&index| index < weights.len()));
+    }
+
+    // Tests exporting a visualization that was never enabled is an error
+    #[test]
+    fn test_export_visualization_requires_it_enabled() -> crate::TestResult {
+        let executor = GreedyStochastic::new(42)?;
+
+        let result = executor.export_visualization("unused.gif");
+
+        assert!(matches!(
+            result,
+            Err(greedytile::AlgorithmError::InvalidParameter {
+                parameter: "visualization",
+                ..
+            })
+        ));
+        Ok(())
+    }
+
+    // Tests a prefilled tile is placed before anything else, and is placed
+    // again after deadlock resolution removes it
+    #[test]
+    fn test_prefill_is_placed_first_and_restored_after_deadlock() -> crate::TestResult {
+        use greedytile::io::prefill::{PrefillData, PrefillPlacement};
+        use greedytile::spatial::grid::BoundingBox;
+        use std::collections::{BTreeMap, VecDeque};
+
+        let mut executor = GreedyStochastic::new(42)?;
+        executor.enable_visualization(10);
+        executor.enable_analysis();
+
+        let position = [2, -3];
+        let tile_reference = 2;
+        executor.apply_prefill(PrefillData {
+            placement_queue: VecDeque::from([PrefillPlacement {
+                world_position: position,
+                tile_reference,
+            }]),
+            protected_positions: BTreeMap::from([(position, tile_reference)]),
+            bounds: BoundingBox {
+                min: position,
+                max: position,
+            },
+        })?;
+
+        assert!(executor.run_iteration()?);
+        assert_eq!(executor.selection_coordinates, position);
+        assert_eq!(executor.selected_cell_reference, tile_reference);
+
+        let index = [
+            usize::try_from(position[0] + executor.system_offset[0])?,
+            usize::try_from(position[1] + executor.system_offset[1])?,
+        ];
+        // A locked cell holds its tile reference above the base value of 1
+        let placed = executor.grid_state.locked_tiles.get(index).copied();
+        assert_eq!(placed, Some(3));
+        assert!(
+            executor
+                .analysis
+                .as_ref()
+                .is_some_and(|analysis| analysis.event_count() > 0),
+            "the placement's surroundings are recorded"
+        );
+
+        executor.resolve_deadlock(index, executor.iteration);
+        assert_eq!(
+            executor.grid_state.locked_tiles.get(index).copied(),
+            Some(1),
+            "deadlock resolution unlocks the cell"
+        );
+        assert!(
+            executor.visualization.as_ref().is_some_and(|viz| viz
+                .get_placements()
+                .iter()
+                .any(|event| event.tile_ref.is_none())),
+            "the removal is recorded for the replay"
+        );
+
+        assert!(executor.run_iteration()?);
+        assert_eq!(executor.selection_coordinates, position);
+        assert_eq!(
+            executor.grid_state.locked_tiles.get(index).copied(),
+            placed,
+            "the protected tile is placed again"
+        );
+        Ok(())
+    }
 }
