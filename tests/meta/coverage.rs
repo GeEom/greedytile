@@ -104,7 +104,7 @@ mod tests {
                 };
 
                 if path.is_dir() {
-                    paths.insert(relative_path.clone());
+                    paths.insert(relative_path);
 
                     let sub_paths = collect_relative_paths(&path, base)?;
                     paths.extend(sub_paths);
